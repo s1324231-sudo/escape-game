@@ -67,7 +67,8 @@ app.post('/api/', async (req, res) => {
     }
   };
   try {
-    const result = await generateGame({ setting: setting.trim(), level, tone }, sendStage, cancellation.signal);
+    const signal = AbortSignal.any([cancellation.signal, AbortSignal.timeout(230_000)]);
+    const result = await generateGame({ setting: setting.trim(), level, tone }, sendStage, signal);
     if (!result) {
       return finish(422, { error: '手掛かりで解ける謎に仕上げられませんでした。もう一度生成してください。' });
     }
@@ -77,6 +78,12 @@ app.post('/api/', async (req, res) => {
     console.error('Game generation failed:', error.message);
     if (error.cause?.status === 401) {
       return finish(502, { error: 'OpenAI APIの認証に失敗しました。サーバーのAPIキー設定を確認してください。サンプルは遊べます。' });
+    }
+    if (error.cause?.refused || error.cause?.finishReason === 'content_filter') {
+      return finish(422, { error: 'この舞台設定ではAIが回答できませんでした。別の舞台でお試しください。' });
+    }
+    if (error.cause?.finishReason === 'length' || error.name === 'TimeoutError') {
+      return finish(504, { error: 'AIが回答を完了できませんでした。舞台の説明を短くするか、時間をおいてお試しください。' });
     }
     return finish(502, { error: 'AIの応答を受け取れませんでした。時間をおいて再度お試しください。' });
   }

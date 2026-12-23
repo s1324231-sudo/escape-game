@@ -56,7 +56,7 @@ const isText = (value, limit) => typeof value === 'string' && !!value.trim() && 
 const normalizeAnswer = value => value.normalize('NFKC').trim().toUpperCase();
 const hasLength = (value, length) => Array.isArray(value) && value.length === length;
 
-async function callOpenAI(step, input, signal) {
+async function requestCompletion(step, input, tokenLimit, signal) {
   const response = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: {
@@ -70,24 +70,46 @@ async function callOpenAI(step, input, signal) {
         { role: 'system', content: step.prompt },
         { role: 'user', content: JSON.stringify(input) }
       ],
-      max_completion_tokens: 3500,
+      max_completion_tokens: tokenLimit,
       response_format: {
         type: 'json_schema',
         json_schema: { name: step.name, strict: true, schema: step.schema }
       }
     }),
-    signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)])
+    signal: AbortSignal.any([signal, AbortSignal.timeout(65_000)])
   });
   if (!response.ok) {
     throw new Error(step.name + ' OpenAI HTTP ' + response.status, {
       cause: { status: response.status }
     });
   }
-  const choice = (await response.json()).choices?.[0];
-  if (choice?.finish_reason !== 'stop' || choice.message?.refusal || !choice.message?.content) {
-    throw new Error(step.name + ' returned an incomplete response');
+  return response.json();
+}
+
+async function callOpenAI(step, input, signal, onStage) {
+  let tokenLimit = 3500;
+  let completion = await requestCompletion(step, input, tokenLimit, signal);
+  let choice = completion.choices?.[0];
+  if (choice?.finish_reason === 'length' && !choice.message?.refusal) {
+    console.warn(`${step.name} reached its output limit (${tokenLimit} tokens); retrying once`);
+    onStage('retry_response');
+    tokenLimit = 12000;
+    completion = await requestCompletion(step, input, tokenLimit, signal);
+    choice = completion.choices?.[0];
   }
-  return JSON.parse(choice.message.content);
+
+  const finishReason = choice?.finish_reason ?? 'missing';
+  const refused = Boolean(choice?.message?.refusal);
+  if (finishReason !== 'stop' || refused || !choice.message?.content?.trim()) {
+    throw new Error(`${step.name} returned no usable response (finish_reason=${finishReason}, refusal=${refused}, limit=${tokenLimit})`, {
+      cause: { finishReason, refused }
+    });
+  }
+  try {
+    return JSON.parse(choice.message.content);
+  } catch {
+    throw new Error(`${step.name} returned invalid JSON`);
+  }
 }
 
 function validDesign(design) {
@@ -152,20 +174,20 @@ function reviewPuzzles(design, draft, review) {
 
 async function generateGame(input, onStage, signal) {
   onStage('design');
-  const design = await callOpenAI(designStep, input, signal);
+  const design = await callOpenAI(designStep, input, signal, onStage);
   if (!validDesign(design)) return null;
 
   let revision;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     onStage(attempt === 0 ? 'generate' : 'revise');
-    const draft = await callOpenAI(generationStep, { input, design, revision }, signal);
+    const draft = await callOpenAI(generationStep, { input, design, revision }, signal, onStage);
     if (!validDraft(draft)) {
       revision = { issues: ['3部屋・各2つの手掛かりと、各項目の文字数上限を確認してください。'] };
       continue;
     }
 
     onStage('evaluate');
-    const review = await callOpenAI(evaluationStep, playerView(draft), signal);
+    const review = await callOpenAI(evaluationStep, playerView(draft), signal, onStage);
     const result = reviewPuzzles(design, draft, review);
     if (result.issues.length === 0) {
       return {

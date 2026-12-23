@@ -15,6 +15,7 @@ const progressMessages = {
   design: '入力条件を分析し、事件を設計しています…',
   generate: '3つの部屋と手掛かりを作っています…',
   evaluate: 'AIが手掛かりを読み、謎が解けるか確かめています…',
+  retry_response: 'AIの応答が途中で切れたため、もう一度待っています…',
   revise: '評価の指摘をもとに、謎を作り直しています…'
 };
 let payload;
