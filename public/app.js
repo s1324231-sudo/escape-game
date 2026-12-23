@@ -7,6 +7,16 @@ const play = select('#play');
 const activeRoom = select('#active-room');
 const end = select('#end');
 const next = select('#next');
+const answerForm = select('#answer-form');
+const answerFields = select('#answer-fields');
+const answer = select('#answer');
+const normalizeAnswer = value => value.normalize('NFKC').trim().toUpperCase();
+const progressMessages = {
+  design: '入力条件を分析し、事件を設計しています…',
+  generate: '3つの部屋と手掛かりを作っています…',
+  evaluate: 'AIが手掛かりを読み、謎が解けるか確かめています…',
+  revise: '評価の指摘をもとに、謎を作り直しています…'
+};
 let payload;
 let roomIndex = 0;
 let sample = false;
@@ -39,7 +49,7 @@ function drawRoom() {
   const answerStatus = select('#answer-status');
   const hint = select('#hint');
   const hintButton = select('#hint-button');
-  const lastRoom = roomIndex === 2;
+  const lastRoom = roomIndex === payload.data[0].rooms.length - 1;
 
   drawProgress();
   select('#room-title').textContent = room.title;
@@ -47,6 +57,9 @@ function drawRoom() {
   select('#question').textContent = room.question;
   select('#instruction').hidden = false;
   answerStatus.textContent = '';
+  answerStatus.classList.remove('solved');
+  answerForm.reset();
+  answerFields.disabled = true;
   hint.hidden = true;
   hint.textContent = room.hint;
   hintButton.textContent = 'ヒントを見る';
@@ -60,25 +73,22 @@ function drawRoom() {
   next.hidden = true;
   next.textContent = lastRoom ? '外へ出る' : '次の部屋へ';
 
-  const options = room.options.map((text, index) => {
-    const option = button(text, 'option');
-    option.disabled = true;
-    option.onclick = () => {
-      if (solved || investigated.size !== 2) return;
-      if (index !== room.answerIndex) {
-        answerStatus.textContent = '鍵は開かなかった。手がかりをもう一度見てみよう。';
-        return;
-      }
-      solved = true;
-      option.classList.add('correct');
-      options.forEach(candidate => { candidate.disabled = true; });
-      answerStatus.textContent = '鍵が開いた！ ' + room.explanation;
-      next.hidden = false;
-      next.focus();
-    };
-    return option;
-  });
-  select('#options').replaceChildren(...options);
+  answerForm.onsubmit = event => {
+    event.preventDefault();
+    if (solved || investigated.size !== room.items.length) return;
+    if (normalizeAnswer(answer.value) !== normalizeAnswer(room.answer)) {
+      answerStatus.textContent = '鍵は開かなかった。手掛かりをもう一度見てみよう。';
+      answer.focus();
+      answer.select();
+      return;
+    }
+    solved = true;
+    answerFields.disabled = true;
+    answerStatus.textContent = '鍵が開いた！ ' + room.explanation;
+    answerStatus.classList.add('solved');
+    next.hidden = false;
+    next.focus();
+  };
 
   const itemCards = room.items.map((item, index) => {
     const card = document.createElement('article');
@@ -93,8 +103,8 @@ function drawRoom() {
       clue.hidden = !clue.hidden;
       inspect.setAttribute('aria-expanded', String(!clue.hidden));
       if (!clue.hidden) investigated.add(index);
-      if (!solved && investigated.size === 2) {
-        options.forEach(option => { option.disabled = false; });
+      if (!solved && investigated.size === room.items.length) {
+        answerFields.disabled = false;
         select('#instruction').hidden = true;
       }
     };
@@ -122,7 +132,7 @@ function startGame(data, isSample) {
 
 next.onclick = () => {
   if (next.hidden) return;
-  if (roomIndex < 2) {
+  if (roomIndex < payload.data[0].rooms.length - 1) {
     roomIndex += 1;
     drawRoom();
     return;
@@ -131,6 +141,22 @@ next.onclick = () => {
   activeRoom.hidden = true;
   end.hidden = false;
   select('#ending').textContent = payload.data[0].ending;
+  const evaluation = select('#evaluation-details');
+  evaluation.hidden = !payload.evaluation;
+  evaluation.open = false;
+  select('#evaluation').replaceChildren(...(payload.evaluation ?? []).map(report => {
+    const item = document.createElement('li');
+    const heading = document.createElement('strong');
+    heading.textContent = payload.data[0].rooms[report.roomNumber - 1].title;
+    const comparison = document.createElement('p');
+    comparison.textContent = `AIの答え ${report.answer} ／ 設計上の正解 ${report.expectedAnswer}`;
+    const reasoning = document.createElement('p');
+    reasoning.textContent = report.reasoning;
+    const evidence = document.createElement('p');
+    evidence.textContent = report.evidence.map(quote => `「${quote}」`).join(' ／ ');
+    item.append(heading, comparison, reasoning, evidence);
+    return item;
+  }));
   select('#json-details').open = false;
   select('#json-label').textContent = sample ? 'サンプルのJSONを見る' : 'APIレスポンスのJSONを見る';
   select('#json').textContent = JSON.stringify(payload, null, 2);
@@ -155,6 +181,37 @@ if (location.protocol === 'file:') {
   formStatus.textContent = 'このプレビューではサンプルで遊べます。AI生成にはサーバーの起動が必要です。';
 }
 
+async function readGeneration(response) {
+  if (!response.headers.get('content-type')?.includes('application/x-ndjson')) {
+    return response.json();
+  }
+
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = '';
+  let result;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      pending += value;
+      const lines = pending.split('\n');
+      pending = lines.pop();
+      for (const line of lines) {
+        const message = JSON.parse(line);
+        if (message.stage) {
+          formStatus.textContent = progressMessages[message.stage] ?? formStatus.textContent;
+        } else {
+          result = message;
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (pending || !result) throw new Error('Incomplete game response');
+  return result;
+}
+
 form.addEventListener('submit', async event => {
   event.preventDefault();
   if (select('#fields').disabled) return;
@@ -165,19 +222,18 @@ form.addEventListener('submit', async event => {
     form.elements.setting.focus();
     return;
   }
-  formStatus.textContent = 'AIが3部屋の謎を考えています…';
+  formStatus.textContent = '生成を準備しています…';
   select('#fields').disabled = true;
   sampleButton.disabled = true;
   try {
     const response = await fetch('/api/', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
       body: JSON.stringify(input),
-      signal: AbortSignal.timeout(57_000)
+      signal: AbortSignal.timeout(240_000)
     });
-    // generic-webapi の返したJSONをパースし、ゲームの画面と遷移に使う。
-    const data = JSON.parse(await response.text());
-    if (!response.ok) {
+    const data = await readGeneration(response);
+    if (!response.ok || data.error) {
       formStatus.textContent = data.error || 'ゲームを作れませんでした。';
       return;
     }

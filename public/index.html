@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#141323">
-  <meta name="description" content="AIが作る3部屋の脱出ゲーム。手がかりを見つけて、すべての扉を開こう。">
+  <meta name="description" content="AIが作る3部屋の脱出ゲーム。手掛かりを組み合わせて謎を解き、事件の真相を見つけよう。">
   <title>ひらけ、密室。</title>
   <link rel="stylesheet" href="./style.css">
   <script defer src="./sample.js"></script>
@@ -20,7 +20,7 @@
       <div class="intro">
         <div class="door-art" aria-hidden="true"><i></i><b></b><span></span></div>
         <h1 id="app-title">ひらけ、<br>密室。</h1>
-        <p>気になるものを調べて、謎を解く。<br>3つの謎を解いて、秘密の出口を見つけよう。</p>
+        <p>手掛かりを集め、鍵の答えを導く。<br>3つの部屋を抜けて、事件の真相を見つけよう。</p>
       </div>
       <div class="panel">
         <h2>脱出ゲームを作る</h2>
@@ -39,7 +39,7 @@
           <summary>遊び方</summary>
           <ol>
             <li>舞台・難易度・雰囲気を選び、「AIでゲームを作る」を押します。</li>
-            <li>各部屋で2つの手がかりを調べ、3つの選択肢から答えを選びます。</li>
+            <li>各部屋で2つの手掛かりを調べ、組み合わせて導いた答えを入力します。</li>
             <li>正解すると次の部屋へ進めます。3部屋の謎を解いたら脱出成功です。</li>
           </ol>
         </details>
@@ -64,10 +64,15 @@
         <section class="panel" aria-labelledby="lock-title">
           <h2 id="lock-title">扉の鍵</h2>
           <p id="question"></p>
-          <p id="instruction" class="muted">手がかりを2つ調べると、答えを選べます。</p>
-          <fieldset aria-labelledby="question">
-            <div id="options" class="options"></div>
-          </fieldset>
+          <p id="instruction" class="muted">手掛かりを2つ調べると、答えを入力できます。</p>
+          <form id="answer-form" class="answer-form">
+            <fieldset id="answer-fields">
+              <label for="answer">答え</label>
+              <input id="answer" type="text" maxlength="24" required autocomplete="off"
+                autocapitalize="off" spellcheck="false" aria-describedby="question instruction">
+              <button class="primary" type="submit">鍵を開ける</button>
+            </fieldset>
+          </form>
           <div class="controls">
             <button class="secondary" id="hint-button" type="button">ヒントを見る</button>
             <button class="primary" id="next" type="button" hidden>次の部屋へ</button>
@@ -81,6 +86,10 @@
         <h2 id="end-title" tabindex="-1">脱出成功！</h2>
         <p id="ending"></p>
         <button class="primary" id="replay" type="button">もう一度遊ぶ</button>
+        <details id="evaluation-details" hidden>
+          <summary>AIが導いた答えと根拠</summary>
+          <ol id="evaluation"></ol>
+        </details>
         <details id="json-details">
           <summary id="json-label"></summary>
           <pre id="json"></pre>
@@ -90,7 +99,7 @@
 
     <details class="about" id="about">
       <summary>作品について</summary>
-      <p>舞台・難易度・雰囲気を generic-webapi に送り、OpenAI API に3部屋分の謎と手がかりをJSONで作らせます。<code>JSON.parse()</code> で読み取ったデータを使って画面を描き、正解したときだけ次の部屋に進めます。ゲームのJSONは脱出後に確認できます。</p>
+      <p>AIは事件の設計、部屋と手掛かりの生成、謎の評価を順に行います。評価では、プレイヤーが読める手掛かりから答えを導き、設計上の正解と照合します。AIの推理とゲームのJSONは脱出後に確認できます。</p>
       <p>扉のイラストはCSSで制作しました。</p>
     </details>
   </main>
